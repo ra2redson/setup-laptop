@@ -39,21 +39,41 @@ Write-Host "`n[BUOC 1/4] Dang go va tat Microsoft 365 / Office cai san..." -Fore
 
 Get-Process -Name "WINWORD","EXCEL","POWERPNT","OUTLOOK","ONENOTE","OfficeClickToRun" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-$officeAppxPatterns = @("*MicrosoftOfficeHub*", "*Microsoft.Office*", "*Office.Desktop*", "*Microsoft.365*")
+# 1a. Go Office Hub / UWP preinstalled
+$officeAppxPatterns = @("*MicrosoftOfficeHub*", "*Microsoft.Office*", "*Office.Desktop*")
 foreach ($pattern in $officeAppxPatterns) {
-    Get-AppxPackage -Name $pattern -AllUsers -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
-    Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like $pattern } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue
+    Get-AppxPackage -Name $pattern -AllUsers -ErrorAction SilentlyContinue | ForEach-Object {
+        Remove-AppxPackage -Package $_.PackageFullName -AllUsers -ErrorAction SilentlyContinue
+    }
+    Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like $pattern } | ForEach-Object {
+        Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction SilentlyContinue
+    }
 }
 
+# 1b. Go Office Click-to-Run (O365 / Trial) bang chinh UninstallString trong Registry
+$uninstallPaths = @(
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+)
+$c2rProducts = Get-ItemProperty $uninstallPaths -ErrorAction SilentlyContinue | Where-Object {
+    ($_.DisplayName -like "*Microsoft 365*" -or $_.DisplayName -like "*Office 365*") -and
+    $_.UninstallString -match "OfficeClickToRun\.exe"
+}
+
+foreach ($item in $c2rProducts) {
+    $uninstallCmd = $item.UninstallString
+    if ($uninstallCmd -notmatch "DisplayLevel=") {
+        $uninstallCmd += " DisplayLevel=False"
+    }
+    Write-Host "   -> Dang go: $($item.DisplayName)..." -ForegroundColor Gray
+    Start-Process -FilePath "cmd.exe" -ArgumentList "/c $uninstallCmd" -Wait -ErrorAction SilentlyContinue
+}
+
+# 1c. Tat & disable service ClickToRun neu con sot
 $svc = Get-Service -Name "ClickToRunSvc" -ErrorAction SilentlyContinue
 if ($svc) {
     Stop-Service -Name "ClickToRunSvc" -Force -ErrorAction SilentlyContinue
     Set-Service -Name "ClickToRunSvc" -StartupType Disabled -ErrorAction SilentlyContinue
-}
-
-$officeIds = @("Microsoft.365.en-us", "Microsoft.Office", "Microsoft.365")
-foreach ($id in $officeIds) {
-    winget uninstall --id $id --silent --accept-source-agreements 2>$null
 }
 Write-Host "   -> Da don xong phan Office 365." -ForegroundColor Gray
 
@@ -80,7 +100,6 @@ try {
     Expand-Archive -Path $evkeyZip -DestinationPath $evkeyDir -Force
     Remove-Item -Path $evkeyZip -Force -ErrorAction SilentlyContinue
 
-    # Tim file EVKey64.exe (uu tien ban 64-bit) hoac EVKey.exe bat ky
     $evkeyExe = Get-ChildItem -Path $evkeyDir -Filter "EVKey64.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $evkeyExe) {
         $evkeyExe = Get-ChildItem -Path $evkeyDir -Filter "EVKey*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
